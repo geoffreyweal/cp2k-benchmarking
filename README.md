@@ -380,6 +380,16 @@ Where:
 
 For speedup, a standard deviation is computed using standard error propagation when timing uncertainties are available.
 
+##### MD steps per core-hour
+
+```PlainText
+MD steps per core-hour = 3600 / (average UsedTime[s] × total_cores)
+```
+
+How many MD steps each core-hour of the allocation buys. Every configuration runs the same calculation, so the highest value is the layout that uses the allocation most efficiently, which is often a smaller job than the fastest one. Unlike speedup, it needs no 1‑core run.
+
+This is the CP2K counterpart of the electronic steps per core-hour reported by [`vasp-core-benchmarking`](https://github.com/geoffreyweal/vasp-core-benchmarking). `UsedTime[s]` in the `.ener` file times a whole MD step, including its SCF cycle, so the step counted here is the MD step.
+
 ---
 
 ### Output files
@@ -396,6 +406,7 @@ Contains one row per **valid benchmark configuration**, including:
 
 - core count, MPI ranks, OpenMP threads
 - average UsedTime and standard deviation
+- MD steps per core-hour (`md_steps_per_core_hour`)
 - SLURM elapsed time, CPU time, RSS
 - CPU efficiency
 - speedup
@@ -408,7 +419,7 @@ All plots are written as **self‑contained HTML files**. No server is required 
 
 ---
 
-#### 1. Big 2×2 summary plot (best‑per‑cores)
+#### 1. Big summary plot (best‑per‑cores)
 
 ```PlainText
 report/summary_2x2_best_per_total_cores.html
@@ -424,11 +435,14 @@ minimum average UsedTime[s] from NVT1-1.ener
 
 ##### Subplots
 
+Two rows of two, with MD steps per core-hour centred underneath:
+
 1. **CPU efficiency (%)**
     - Limited to the range 0–100%
 2. **Maximum RSS (GB)**
 3. **Average UsedTime (s)**
 4. **Speedup (T₁ / Tₚ)**
+5. **MD steps / core-hour**
 
 ##### Additional features
 

@@ -193,6 +193,7 @@ def write_csv(rows: list[dict], out_csv: Path):
     fieldnames = [
         "directory", "total_cores", "mpi_ranks", "omp_threads",
         "avg_used_time_s", "avg_used_time_std_s",
+        "md_steps_per_core_hour",
         "jobid", "taskid",
         "sacct_elapsed_s", "sacct_cpu_s", "sacct_rss_gb",
         "cpu_eff_pct",
@@ -261,6 +262,7 @@ def make_plotly_plots(rows: list[dict], out_dir: Path):
         ("sacct_rss_gb", "Max RSS (GB)"),
         ("cpu_eff_pct", "CPU efficiency (%)"),
         ("speedup", "Speedup (T1 / Tp)"),
+        ("md_steps_per_core_hour", "MD steps / core-hour"),
     ]
 
     # ---------- 3D plots ----------
@@ -410,7 +412,7 @@ def make_plotly_plots(rows: list[dict], out_dir: Path):
 
 
 # ------------------------------------------------------------
-# Big 2x2 best-per-cores summary plot
+# Big best-per-cores summary plot (2x2, plus MD steps per core-hour)
 # ------------------------------------------------------------
 
 def select_fastest_per_total_cores(rows: list[dict]) -> list[dict]:
@@ -431,7 +433,8 @@ def select_fastest_per_total_cores(rows: list[dict]) -> list[dict]:
 
 def make_big_summary_subplot_fastest(rows: list[dict], out_dir: Path):
     """
-    Big 2x2 subplot figure, ONLY using the fastest configuration per total_cores.
+    Big summary figure, ONLY using the fastest configuration per total_cores:
+    a 2x2 grid of subplots, with MD steps per core-hour centred underneath.
     Adds:
       - hover shows Value and Std dev
       - error bars (stddev) with toggle (default OFF)
@@ -488,19 +491,23 @@ def make_big_summary_subplot_fastest(rows: list[dict], out_dir: Path):
         r["speedup_best_std"] = s_std
 
     fig = make_subplots(
-        rows=2,
+        rows=3,
         cols=2,
         specs=[[{"type": "xy"}, {"type": "xy"}],
-               [{"type": "xy"}, {"type": "xy"}]],
+               [{"type": "xy"}, {"type": "xy"}],
+               [{"type": "xy", "colspan": 2}, None]],
         subplot_titles=[
             "CPU efficiency (%) (best per total cores)",
             "Max RSS (GB) (best per total cores)",
             "Average UsedTime (s) (best per total cores)",
             "Speedup T1/Tp (best per total cores)",
+            "MD steps / core-hour (best per total cores)",
         ],
-        vertical_spacing=0.12,
+        vertical_spacing=0.08,
         horizontal_spacing=0.08,
     )
+    # Centre the fifth subplot under the 2x2 grid, one column wide.
+    fig.update_xaxes(domain=[0.27, 0.73], row=3, col=1)
 
     # Only these traces will be toggled for error bars
     point_trace_indices: list[int] = []
@@ -570,6 +577,9 @@ def make_big_summary_subplot_fastest(rows: list[dict], out_dir: Path):
     add_best_metric(1, 2, "sacct_rss_gb", "Max RSS (GB)", std_key=None)
     add_best_metric(2, 1, "avg_used_time_s", "Average UsedTime (s)", std_key="avg_used_time_std_s")
     add_best_metric(2, 2, "speedup_best", "Speedup (T1/Tp)", std_key="speedup_best_std")
+    add_best_metric(3, 1, "md_steps_per_core_hour", "MD steps / core-hour", std_key=None)
+    # Start at zero so the fall-off with core count is not exaggerated.
+    fig.update_yaxes(rangemode="tozero", row=3, col=1)
 
     # Theoretical overlays (NO error bars)
     if base_time is not None and base_time > 0:
@@ -606,14 +616,17 @@ def make_big_summary_subplot_fastest(rows: list[dict], out_dir: Path):
                 col=2,
             )
 
-    # Error bar toggle — applies ONLY to point traces, never to theoretical lines
+    # Error bar toggle — applies ONLY to point traces, never to theoretical lines.
+    # The toggle and legend sit in the top margin; their y positions are in
+    # units of the (now three-row) plot height, so they are smaller than they
+    # were for the two-row figure to keep the same distance above the plots.
     fig.update_layout(
         updatemenus=[
             dict(
                 type="buttons",
                 direction="left",
                 x=0.5,
-                y=1.18,
+                y=1.115,
                 xanchor="center",
                 yanchor="top",
                 buttons=[
@@ -631,12 +644,12 @@ def make_big_summary_subplot_fastest(rows: list[dict], out_dir: Path):
             )
         ],
         title="CP2K Benchmark Summary (FASTEST per total cores)",
-        height=950,
+        height=1350,
         margin=dict(l=70, r=40, t=140, b=70),
         legend=dict(
             orientation="h",
             yanchor="bottom",
-            y=1.05,
+            y=1.03,
             xanchor="left",
             x=0.0,
         ),
@@ -736,6 +749,15 @@ def run():
             ):
                 cpu_eff = (sacct_cpu / (sacct_elapsed * total_cores)) * 100.0
 
+        # Work per unit of allocation: MD steps per core-hour. Every run does
+        # the same calculation, so the highest value is the layout that gets
+        # the most MD steps out of each core-hour charged. Unlike speedup, it
+        # needs no 1-core run.
+        md_steps_per_core_hour = (
+            3600.0 / (avg_used_time * total_cores)
+            if avg_used_time > 0 and total_cores > 0 else None
+        )
+
         rows.append({
             "directory": d.name,
             "total_cores": total_cores,
@@ -743,6 +765,7 @@ def run():
             "omp_threads": omp_threads,
             "avg_used_time_s": avg_used_time,
             "avg_used_time_std_s": avg_used_time_std,
+            "md_steps_per_core_hour": md_steps_per_core_hour,
             "jobid": jobid,
             "taskid": taskid,
             "sacct_elapsed_s": sacct_elapsed,
@@ -770,7 +793,8 @@ def run():
     write_skipped(skipped, skipped_txt)
 
     if rows:
-        # Big 2x2: fastest-per-total-cores + stddev hover + toggleable error bars + ideal lines
+        # Big summary (2x2 + MD steps per core-hour): fastest-per-total-cores +
+        # stddev hover + toggleable error bars + ideal lines
         make_big_summary_subplot_fastest(rows, out_dir)
 
         # 3D/2D plots show ALL configurations (useful for MPI/OMP tuning)
